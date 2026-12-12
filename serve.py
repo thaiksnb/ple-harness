@@ -131,6 +131,9 @@ TARGETS_NOTE = """
 
 Graded files: {files}. Only these exact absolute paths are graded. bash starts in {workdir}, not in the project \
 folder, so write them by absolute path (or cd {project} first); a relative path can land outside the graded folder."""
+# Some open models (Gemma on the Gemini API) put their reasoning into the
+# reply text as <thought>...</thought>; only the text after it is the answer.
+THOUGHT_TAG = re.compile(r"</?thought>", re.I)
 RESULT_CHARS = 20_000  # a longer tool result loses its middle
 # Seconds between retries once the SDK's own quick retries are exhausted.
 RETRY_WAITS = (5, 15, 30, 60, 120)
@@ -271,6 +274,18 @@ def clip(text):
       f"{text[:half]}\n[... {len(text) - RESULT_CHARS} characters cut"
       f" ...]\n{text[-half:]}"
   )
+
+
+def visible(text):
+  """Returns the answer part of a reply, without inline <thought> reasoning.
+
+  Text after the last closing tag is the answer; with no closing tag, only
+  the tags themselves are removed.
+  """
+  if not text:
+    return ""
+  parts = re.split(r"</thought>", text, flags=re.I)
+  return THOUGHT_TAG.sub("", parts[-1]).strip()
 
 
 def marked(messages):
@@ -773,7 +788,7 @@ async def solve(session):
         reply.choices[0].message,
         reply.choices[0].finish_reason == "length",
     )
-    text = head + (message.content or "")
+    text = head + visible(message.content)
     if text:
       # what taskbridge sends if the time runs out first
       session.final_message = text
@@ -782,7 +797,7 @@ async def solve(session):
     # endpoint's own fields.
     turn = message.model_dump(exclude_none=True)
     if wrap_up or not message.tool_calls:
-      wants_to_finish = bool(message.content) and not cut
+      wants_to_finish = bool(visible(message.content)) and not cut
       if (
           wants_to_finish
           and not wrap_up

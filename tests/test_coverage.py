@@ -93,6 +93,23 @@ class ChecklistTests(unittest.TestCase):
             self.assertIn(section, text)
 
 
+class VisibleTextTests(unittest.TestCase):
+    """Inline <thought> reasoning (Gemma on the Gemini API) is not the answer."""
+
+    def test_keeps_text_after_closing_tag(self):
+        self.assertEqual(serve.visible("<thought>plan the zip</thought>\nDone: zip written."), "Done: zip written.")
+
+    def test_nested_tags_with_nothing_after_is_empty(self):
+        self.assertEqual(serve.visible("<thought><thought>\nFrom the JSON, sds = 0.44\n</thought></thought>"), "")
+
+    def test_unclosed_tag_keeps_text_without_tag(self):
+        self.assertEqual(serve.visible("<thought>Summary: all files written"), "Summary: all files written")
+
+    def test_plain_text_and_none_unchanged(self):
+        self.assertEqual(serve.visible("Summary."), "Summary.")
+        self.assertEqual(serve.visible(None), "")
+
+
 class FakeMessage:
     def __init__(self, content):
         self.content, self.tool_calls = content, None
