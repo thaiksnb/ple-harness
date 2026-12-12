@@ -91,11 +91,35 @@ code, not by hand. Write each deliverable exactly where and in the format the ta
 it. When you are done, reply without calling a tool: a short summary of each deliverable, where it is, and the key \
 results.
 
-Before any other work, read the task and every file it points to, then write the checklist file {checklist}: one \
-line per distinct requirement, written `- [ ] <requirement>`. List every numbered item, table row, required file, \
-check and format rule the task asks for; when unsure, add the line. Mark a line `- [x]` only after its result is in \
-the deliverable. If an item truly cannot be done, mark it `- [x]` and add the reason on that line. You will see the \
-open lines every turn, and you cannot finish while lines stay open."""
+A requirements analysis of this task is in {checklist}; its text follows the task below. Work through its lines. \
+Mark a line `- [x]` only after its result is in the deliverable. If you find a requirement it missed, add a line; \
+never delete a line. If an item truly cannot be done, mark it `- [x]` and add the reason on that line. You will see \
+the open lines every turn, and you cannot finish while lines stay open."""
+
+# The analyst runs first, in its own short conversation, so the requirements
+# are read with a clean context instead of being listed in passing.
+ANALYST = """You are the requirements analyst for an engineering task in a Linux container with no internet \
+access. Your tools act inside it, and bash starts in {workdir}. Do NOT solve the task and do NOT write any \
+deliverable. Your only output is the file {checklist}.
+
+1. Read the task, then list the folders it names and open every document that states requirements, criteria, \
+standards, templates, revisions or addenda. Skim long standards for the clauses the project documents cite.
+2. Write {checklist} with exactly these sections, every item a `- [ ]` line:
+## Domain
+- [ ] <field and problem type, one line>
+## Deliverables
+- [ ] <exact path> - <format> - <required keys, sheets, layers or sections>
+## Requirements
+- [ ] <requirement> - <document> <clause/table/section> - <value or limit>
+## Hard limits
+- [ ] <safety, capacity or must-pass constraint> - <source>
+## Conflicts
+- [ ] <what disagrees> - <which source governs and why, e.g. a later revision supersedes an earlier one>
+
+List every numbered item, criterion, table row, load case, limit and format rule: completeness matters more than \
+brevity (a real task usually has 20 to 60 requirement lines). One requirement per line. When unsure, add the line.
+3. Reply with the single word ANALYSIS-DONE once the file is written."""
+ANALYST_STEPS = 40  # model calls the analyst may use
 
 
 def tool(name, description, **params):
@@ -324,12 +348,85 @@ async def checklist(session):
   )
 
 
-def coverage_note(state):
-  """Formats the checklist state as a one-line reminder for the model."""
+async def analyze(session):
+  """Runs the analyst's own conversation, which writes the checklist.
+
+  Args:
+    session: Active `taskbridge.Session` for the task.
+
+  Returns:
+    The checklist text, or "" when the analyst wrote none.
+  """
+  prompt = ANALYST.format(workdir=session.workdir, checklist=CHECKLIST)
+  messages = [
+      {"role": "system", "content": prompt},
+      {"role": "user", "content": session.instruction},
+  ]
+  waits = iter(RETRY_WAITS)
+  for _ in range(ANALYST_STEPS):
+    left = session.time_left()
+    if left is not None and left < 4 * WRAP_UP_SEC:
+      break  # leave the time to the worker
+    try:
+      reply = await client.chat.completions.create(
+          model=MODEL,
+          messages=marked(messages),
+          tools=TOOLS,
+          reasoning_effort=EFFORT,
+          max_completion_tokens=MAX_OUTPUT_TOKENS,
+      )
+    except openai.APIError as exc:
+      if await recover(session, messages, exc, waits, WRAP_UP_SEC):
+        continue
+      break
+    waits = iter(RETRY_WAITS)
+    if reply.usage:
+      details = getattr(reply.usage, "prompt_tokens_details", None)
+      await session.usage(
+          MODEL,
+          reply.usage.prompt_tokens,
+          reply.usage.completion_tokens,
+          getattr(details, "cached_tokens", 0) or 0,
+      )
+    message = reply.choices[0].message
+    turn = message.model_dump(exclude_none=True)
+    messages.append(turn)
+    if not message.tool_calls:
+      break  # the analyst says it is done
+    for call in turn["tool_calls"]:
+      await session.log(
+          f"analyst {call['function']['name']}"
+          f" {call['function']['arguments'][:200]}"
+      )
+      content = await run_tool(session, call["function"])
+      messages.append(
+          {"role": "tool", "tool_call_id": call["id"], "content": content}
+      )
+  try:
+    text = (await session.read_file(CHECKLIST)).decode("utf-8", "replace")
+  except taskbridge.TaskError:
+    text = ""
+  await session.log(f"analyst wrote {len(BOX.findall(text))} checklist lines")
+  return text
+
+
+def coverage_note(state, floor=0):
+  """Formats the checklist state as a one-line reminder for the model.
+
+  Args:
+    state: `(done, open_items)` from `checklist()`, or `None`.
+    floor: Line count the analyst wrote; fewer lines means some were deleted.
+  """
   if state is None:
     return f"[No checklist yet: write {CHECKLIST} before other work.]"
   done, still_open = state
   total = done + len(still_open)
+  if total < floor:
+    return (
+        f"[Checklist: {total} lines, but the analysis had {floor}: lines were"
+        f" deleted. Restore them in {CHECKLIST}; tick lines, never delete"
+        " them.]"
+    )
   if not still_open:
     return f"[Checklist: all {total} lines done.]"
   shown = "; ".join(item[:120] for item in still_open[:SHOW_OPEN])
@@ -347,6 +444,8 @@ async def solve(session):
   Returns:
     The final summary message from the model.
   """
+  analysis = await analyze(session)
+  floor = len(BOX.findall(analysis))  # lines the worker may tick, not delete
   messages = [
       {
           "role": "system",
@@ -355,6 +454,14 @@ async def solve(session):
           ),
       },
       {"role": "user", "content": session.instruction},
+      {
+          "role": "user",
+          "content": (
+              f"Requirements analysis ({CHECKLIST}):\n\n{analysis}"
+              if analysis
+              else f"The analysis wrote no checklist: write {CHECKLIST} first."
+          ),
+      },
   ]
   # head: the start of an answer cut off at the output limit
   nudges, head, waits, steps = 0, "", iter(RETRY_WAITS), 0
@@ -418,9 +525,9 @@ async def solve(session):
       ):
         # The model says it is done; the checklist decides.
         state = await checklist(session)
-        if state is None or state[1]:
+        if state is None or state[1] or state[0] + len(state[1]) < floor:
           coverage_nudges += 1
-          note = coverage_note(state)
+          note = coverage_note(state, floor)
           await session.log(f"finish refused ({coverage_nudges}): {note[:200]}")
           messages.append(turn)
           messages.append({
@@ -457,7 +564,9 @@ async def solve(session):
           {"role": "tool", "tool_call_id": call["id"], "content": content}
       )
     # The latest message is where a small model looks: remind it what is open.
-    messages[-1]["content"] += "\n" + coverage_note(await checklist(session))
+    messages[-1]["content"] += "\n" + coverage_note(
+        await checklist(session), floor
+    )
     if left is not None:
       messages[-1][
           "content"
