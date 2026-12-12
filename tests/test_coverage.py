@@ -70,8 +70,14 @@ class ChecklistTests(unittest.TestCase):
         self.assertIn("No checklist yet", serve.coverage_note(None))
 
     def test_system_prompt_names_checklist(self):
-        text = serve.SYSTEM.format(workdir="/app", checklist=serve.CHECKLIST, helper="")
+        text = serve.SYSTEM.format(workdir="/app", checklist=serve.CHECKLIST, helper="", targets="")
         self.assertIn(serve.CHECKLIST, text)
+
+    def test_system_prompt_names_graded_files(self):
+        targets = serve.TARGETS_NOTE.format(files="/p/output/a.zip", workdir="/fs", project="/p")
+        text = serve.SYSTEM.format(workdir="/fs", checklist=serve.CHECKLIST, helper="", targets=targets)
+        self.assertIn("Graded files: /p/output/a.zip", text)
+        self.assertIn("cd /p first", text)
 
     def test_note_flags_deleted_lines(self):
         note = serve.coverage_note((3, []), floor=10)
@@ -213,6 +219,75 @@ class FinishCheckTests(VerifyScriptTests):
     def test_refuses_deleted_lines(self):
         text = f"- [x] R1 => evidence: {self.md} :: 280 plf\n"
         self.assertIn("lines were deleted", run(serve.finish_check(GateSession(text), floor=5)))
+
+
+class GradedFileTests(unittest.TestCase):
+    """#10: check the files the grader reads, at the paths the task names."""
+
+    def setUp(self):
+        import tempfile, zipfile
+        self.fs = tempfile.mkdtemp()                      # plays /filesystem (bash start)
+        self.project = os.path.join(self.fs, "task_x")    # plays the project folder
+        os.makedirs(os.path.join(self.project, "docs"))
+        self.graded = os.path.join(self.project, "output", "submission.zip")
+        self.wrong = os.path.join(self.fs, "output", "submission.zip")  # last run's bug
+        self.staging = os.path.join(self.project, "output", "basis.md")
+        os.makedirs(os.path.dirname(self.graded))
+        os.makedirs(os.path.dirname(self.wrong))
+        with open(self.staging, "w") as f:
+            f.write("Collector force 18.4 kips\nDraft note only in staging\n")
+        with zipfile.ZipFile(self.wrong, "w") as z:
+            z.writestr("basis.md", "Collector force 18.4 kips")
+        self.zipfile = zipfile
+
+    def session(self, checklist=""):
+        s = GateSession(checklist)
+        s.workdir = self.fs
+        s.instruction = (f"You are working in `{self.project}`. Read `{self.project}/docs/` and "
+                         f"`/tmp/harness/checklist.md`; write your deliverable to `{self.graded}`.")
+        return s
+
+    def write_graded(self, text="Collector force 18.4 kips"):
+        with self.zipfile.ZipFile(self.graded, "w") as z:
+            z.writestr("basis.md", text)
+
+    def test_find_targets_reads_project_and_graded_file(self):
+        s = self.session()
+        project, graded = run(serve.find_targets(s))
+        self.assertEqual(project, self.project)
+        self.assertEqual(graded, [self.graded])   # docs/ exists, /tmp/harness is ours
+        self.assertIn("graded files:", s.logs[-1])
+
+    def test_existing_file_is_not_a_target(self):
+        self.write_graded()
+        self.assertEqual(run(serve.find_targets(self.session()))[1], [])
+
+    def test_refuses_file_written_at_wrong_path(self):
+        # The exact failure of run 1212-1504: zip at /filesystem/output, not in the project.
+        text = f"- [x] R1 => evidence: {self.wrong} :: 18.4 kips\n"
+        note = run(serve.finish_check(self.session(text), 1, self.project, [self.graded]))
+        self.assertIn("Deliverable check", note)
+        self.assertIn(self.graded, note)
+
+    def test_refuses_empty_graded_file(self):
+        open(self.graded, "w").close()
+        note = run(serve.finish_check(self.session(""), 0, self.project, [self.graded]))
+        self.assertIn("is empty", note)
+
+    def test_evidence_must_be_in_graded_file_not_staging(self):
+        self.write_graded()
+        text = f"- [x] R1 => evidence: {self.staging} :: Draft note only in staging\n"
+        note = run(serve.finish_check(self.session(text), 1, self.project, [self.graded]))
+        self.assertIn("not in the graded file(s)", note)
+
+    def test_allows_finish_when_text_is_in_graded_zip(self):
+        self.write_graded()
+        text = "- [x] R1 => evidence: output/basis.md :: collector force 18.4 KIPS\n"
+        self.assertEqual(run(serve.finish_check(self.session(text), 1, self.project, [self.graded])), "")
+
+    def test_relative_evidence_resolves_in_project_without_graded(self):
+        text = "- [x] R1 => evidence: output/basis.md :: 18.4 kips\n"
+        self.assertEqual(run(serve.finish_check(self.session(text), 1, self.project, [])), "")
 
 
 if __name__ == "__main__":

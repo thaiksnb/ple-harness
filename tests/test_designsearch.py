@@ -63,10 +63,10 @@ class HarnessWiringTests(unittest.TestCase):
         os.environ.setdefault("OPENAI_API_KEY", "unused")
         import serve
         self.assertTrue(os.path.exists(serve.HELPER_SRC))
-        text = serve.SYSTEM.format(workdir="/app", checklist=serve.CHECKLIST, helper=serve.HELPER_NOTE)
+        text = serve.SYSTEM.format(workdir="/app", checklist=serve.CHECKLIST, helper=serve.HELPER_NOTE, targets="")
         self.assertIn("from designsearch import search", text)
         self.assertIn('options={"deck"', text)  # single braces survive formatting
-        self.assertNotIn("{helper}", serve.SYSTEM.format(workdir="/app", checklist="c", helper=""))
+        self.assertNotIn("{helper}", serve.SYSTEM.format(workdir="/app", checklist="c", helper="", targets=""))
 
 
 if __name__ == "__main__":

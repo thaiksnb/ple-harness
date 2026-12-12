@@ -70,7 +70,7 @@ HELPER_DST = "/tmp/harness/designsearch.py"
 # Runs in the task container: opens each cited file (looking inside zip, xlsx,
 # docx and nested archives) and prints the claims whose text is not found.
 VERIFY = r"""
-import html, io, json, re, sys, zipfile
+import html, io, json, os, re, sys, zipfile
 def norm(s):
     return re.sub(r"\s+", " ", html.unescape(s)).strip().lower()
 def texts(data, depth=0):
@@ -85,18 +85,52 @@ def texts(data, depth=0):
     raw = data.decode("utf-8", "replace")
     yield raw
     yield re.sub(r"<[^>]+>", " ", raw)
+where = json.loads(sys.argv[2]) if len(sys.argv) > 2 else {}
+base, graded = where.get("base") or ".", where.get("graded") or []
+haystack = None
+if graded:  # what the grader reads: the text must be there, whatever was cited
+    haystack = []
+    for path in graded:
+        try:
+            haystack += [norm(t) for t in texts(open(path, "rb").read())]
+        except Exception:
+            pass
 failed = []
 for path, needle in json.loads(sys.argv[1]):
+    want = norm(needle)
+    if haystack is not None:
+        if not any(want in t for t in haystack):
+            failed.append([path, needle, "not in the graded file(s)"])
+        continue
     try:
-        data = open(path, "rb").read()
+        data = open(os.path.join(base, path), "rb").read()
     except Exception as exc:
         failed.append([path, needle, "cannot open: " + type(exc).__name__])
         continue
-    want = norm(needle)
     if not any(want in norm(t) for t in texts(data)):
         failed.append([path, needle, "text not found in the file"])
 print(json.dumps(failed))
 """
+# Graded files: the task text names absolute paths in backticks; those that do
+# not exist yet when the run starts (and have a file extension) are the files
+# to write. The first existing folder it names is the project folder.
+PATH_IN_TEXT = re.compile(r"`(/[^`\s]+)`")
+PROBE = r"""
+import json, os, sys
+out = {}
+for p in json.loads(sys.argv[1]):
+    if os.path.isdir(p):
+        out[p] = "dir"
+    elif os.path.isfile(p) and os.path.getsize(p) > 0:
+        out[p] = "file"
+    else:
+        out[p] = "missing"
+print(json.dumps(out))
+"""
+TARGETS_NOTE = """
+
+Graded files: {files}. Only these exact absolute paths are graded. bash starts in {workdir}, not in the project \
+folder, so write them by absolute path (or cd {project} first); a relative path can land outside the graded folder."""
 RESULT_CHARS = 20_000  # a longer tool result loses its middle
 # Seconds between retries once the SDK's own quick retries are exhausted.
 RETRY_WAITS = (5, 15, 30, 60, 120)
@@ -130,7 +164,7 @@ SYSTEM = """You are an expert engineer working on a task in a Linux container wi
 act inside it, and bash starts in {workdir}. Read the task and the files it points to before you start. Compute with \
 code, not by hand. Write each deliverable exactly where and in the format the task asks, then open it again to check \
 it. When you are done, reply without calling a tool: a short summary of each deliverable, where it is, and the key \
-results.
+results.{targets}
 
 A requirements analysis of this task is in {checklist}; its text follows the task below. Work through its lines \
 and tick each one as soon as its result is in a deliverable, with evidence the harness can check:
@@ -433,8 +467,12 @@ def parse_checklist(text):
   return done, still_open, claims, not_applicable
 
 
-async def verify_evidence(session, claims):
-  """Checks in the task container that each cited text is in its file.
+async def verify_evidence(session, claims, project="", graded=()):
+  """Checks in the task container that each cited text is where it counts.
+
+  With graded files known, the text must be in one of them (searched inside
+  archives), whatever file the line cites: that is what the grader reads.
+  Without them, the cited file is opened, relative to the project folder.
 
   Returns:
     The failed claims as `[path, text, reason]`, or `[]` when all pass or
@@ -442,13 +480,60 @@ async def verify_evidence(session, claims):
   """
   if not claims:
     return []
-  command = f"python3 -c {shlex.quote(VERIFY)} {shlex.quote(json.dumps(claims))}"
+  where = json.dumps({"base": project, "graded": list(graded)})
+  command = (
+      f"python3 -c {shlex.quote(VERIFY)} {shlex.quote(json.dumps(claims))}"
+      f" {shlex.quote(where)}"
+  )
   try:
     result = await session.exec(command, timeout_sec=120)
     return json.loads(result["output"].strip().splitlines()[-1])
   except (taskbridge.TaskError, ValueError, IndexError, KeyError) as exc:
     await session.log(f"evidence check could not run: {exc!r}"[:200])
     return []
+
+
+async def probe(session, paths):
+  """Returns `{path: "dir" | "file" | "missing"}` from the task container.
+
+  An empty file counts as missing. Returns `None` when the probe cannot run.
+  """
+  if not paths:
+    return {}
+  command = f"python3 -c {shlex.quote(PROBE)} {shlex.quote(json.dumps(list(paths)))}"
+  try:
+    result = await session.exec(command, timeout_sec=60)
+    return json.loads(result["output"].strip().splitlines()[-1])
+  except (taskbridge.TaskError, ValueError, IndexError, KeyError) as exc:
+    await session.log(f"path probe could not run: {exc!r}"[:200])
+    return None
+
+
+async def find_targets(session):
+  """Finds the project folder and the graded files the task text names.
+
+  Run before anything is written: a named absolute path with a file extension
+  that does not exist yet is a file the task asks for.
+
+  Returns:
+    `(project, graded)`: the first existing folder named ("" if none) and the
+    list of files to write (empty when the text names none).
+  """
+  named = list(dict.fromkeys(
+      p.rstrip("/") or "/" for p in PATH_IN_TEXT.findall(session.instruction)
+  ))
+  named = [p for p in named if not p.startswith("/tmp/harness")]
+  state = await probe(session, named) or {}
+  project = next((p for p in named if state.get(p) == "dir" and p != "/"), "")
+  graded = [
+      p for p in named
+      if state.get(p) == "missing" and "." in os.path.basename(p)
+  ]
+  await session.log(
+      f"project folder: {project or '(none named)'};"
+      f" graded files: {', '.join(graded) or '(none named)'}"
+  )
+  return project, graded
 
 
 async def analyze(session):
@@ -534,13 +619,25 @@ async def install_helper(session):
     return False
 
 
-async def finish_check(session, floor):
+async def finish_check(session, floor, project="", graded=()):
   """Decides whether the model may finish.
 
   Returns:
-    "" to allow the finish, or the reason it is refused (open or deleted
-    lines, ticks without evidence, or evidence not found in its file).
+    "" to allow the finish, or the reason it is refused (a graded file
+    missing or empty, open or deleted lines, ticks without evidence, or
+    evidence not in the graded files).
   """
+  if graded:
+    state = await probe(session, graded)
+    missing = [p for p in graded if state is not None and state.get(p) != "file"]
+    if missing:
+      await session.log(f"finish check: graded file missing: {', '.join(missing)}")
+      return (
+          f"[Deliverable check: the grader reads only {', '.join(missing)},"
+          " and it does not exist there or is empty. Write it at that exact"
+          f" absolute path (bash starts in {session.workdir}, so a relative"
+          " path lands elsewhere).]"
+      )
   try:
     text = (await session.read_file(CHECKLIST)).decode("utf-8", "replace")
   except taskbridge.TaskError:
@@ -551,7 +648,7 @@ async def finish_check(session, floor):
   done, still_open, claims, not_applicable = parsed
   if still_open or done < floor:
     return coverage_note((done, still_open), floor)
-  failed = await verify_evidence(session, claims)
+  failed = await verify_evidence(session, claims, project, graded)
   await session.log(
       f"finish check: {done} lines done ({not_applicable} n/a),"
       f" evidence {len(claims) - len(failed)}/{len(claims)} found"
@@ -563,8 +660,8 @@ async def finish_check(session, floor):
   )
   return (
       f"[Evidence check: {len(failed)} of {len(claims)} cited texts were not"
-      f" found. {shown}. Put the result into that file, or fix the citation,"
-      " then tick again.]"
+      f" found. {shown}. Put the result into the graded file, or fix the"
+      " citation, then tick again.]"
   )
 
 
@@ -602,9 +699,15 @@ async def solve(session):
   Returns:
     The final summary message from the model.
   """
+  project, graded = await find_targets(session)  # before anything is written
   analysis = await analyze(session)
   floor = len(BOX.findall(analysis))  # lines the worker may tick, not delete
   helper = await install_helper(session)
+  targets = TARGETS_NOTE.format(
+      files=", ".join(graded),
+      workdir=session.workdir,
+      project=project or os.path.dirname(graded[0]),
+  ) if graded else ""
   messages = [
       {
           "role": "system",
@@ -612,6 +715,7 @@ async def solve(session):
               workdir=session.workdir,
               checklist=CHECKLIST,
               helper=HELPER_NOTE if helper else "",
+              targets=targets,
           ),
       },
       {"role": "user", "content": session.instruction},
@@ -685,7 +789,7 @@ async def solve(session):
           and coverage_nudges < MAX_COVERAGE_NUDGES
       ):
         # The model says it is done; the checklist and its evidence decide.
-        note = await finish_check(session, floor)
+        note = await finish_check(session, floor, project, graded)
         if note:
           coverage_nudges += 1
           await session.log(f"finish refused ({coverage_nudges}): {note[:200]}")
