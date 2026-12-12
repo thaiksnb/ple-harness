@@ -183,20 +183,7 @@ The text is a value, clause number or phrase you wrote into that file (a .md, .j
 .zip is searched inside). If an item truly does not apply, write `- [x] <line> => n/a: <reason>`. A tick without \
 evidence counts as open, and before you finish the harness opens each cited file and checks the text is there. If \
 you find a requirement the analysis missed, add a line; never delete a line. You will see the open lines every \
-turn, and you cannot finish while lines stay open.
-
-Governing requirements: once the design exists, compute every numeric check in Python (demand and capacity in the \
-same units) and write them to {checks} as a JSON list, one object per check:
-`{{"id": "R12", "requirement": "...", "source": "<document> <clause>", "demand": 412.0, "capacity": 520.0, \
-"register": "<short exact text of this check's row in the constraint register>"}}`
-and one object per yes/no rule that applies (a required method, material, detail or document choice):
-`{{"id": "R3", "requirement": "...", "source": "...", "rule": true, "register": "<exact text>"}}`
-The harness recomputes demand / capacity. A check above 1.0 means the design fails it: change the design. A check \
-at {ratio} or above, and every rule, governs the design, so its row must be in the graded deliverable; you cannot \
-finish until it is.{helper}"""
-# The worker's own check table, recomputed by the harness at the finish.
-CHECKS = "/tmp/harness/checks.json"
-GOVERNING_RATIO = float(os.environ.get("GOVERNING_RATIO", "0.8"))
+turn, and you cannot finish while lines stay open.{helper}"""
 
 HELPER_NOTE = """
 
@@ -227,7 +214,7 @@ standards, templates, revisions or addenda. Skim long standards for the clauses 
 ## Hard limits
 - [ ] <safety, capacity or must-pass constraint> - <source> - (sure|unsure)
 ## Conflicts
-- [ ] <what disagrees> - winner: <document that governs> because <newer revision of the same document | project-specific over general | stricter> - (sure|unsure)
+- [ ] <what disagrees> - <which source governs and why, e.g. a later revision supersedes an earlier one> - (sure|unsure)
 
 List every numbered item, criterion, table row, load case, limit and format rule: completeness matters more than \
 brevity (a real task usually has 20 to 60 requirement lines). One requirement per line. When unsure, add the line.
@@ -711,7 +698,7 @@ async def finish_check(session, floor, project="", graded=()):
       f" evidence {len(claims) - len(failed)}/{len(claims)} found"
   )
   if not failed:
-    return await governing_check(session, project, graded)
+    return ""
   shown = "; ".join(
       f"{path} :: {needle[:60]} ({why})" for path, needle, why in failed[:SHOW_OPEN]
   )
@@ -720,88 +707,6 @@ async def finish_check(session, floor, project="", graded=()):
       f" found. {shown}. Put the result into the graded file, or fix the"
       " citation, then tick again.]"
   )
-
-
-def read_checks(text):
-  """Parses the worker's check table and recomputes each ratio.
-
-  Returns:
-    `(governing, failing, problems)`: `governing` lists `[id, register text,
-    ratio or None for a rule]` for checks at `GOVERNING_RATIO` or above and
-    every rule; `failing` lists `[id, ratio]` above 1.0; `problems` lists
-    entries the harness could not use, with the reason.
-  """
-  try:
-    items = json.loads(text)
-  except ValueError as exc:
-    return [], [], [f"{CHECKS} is not valid JSON ({exc})"]
-  if not isinstance(items, list) or not items:
-    return [], [], [f"{CHECKS} must be a non-empty JSON list"]
-  governing, failing, problems = [], [], []
-  for n, item in enumerate(items):
-    if not isinstance(item, dict):
-      problems.append(f"entry {n + 1} is not an object")
-      continue
-    ident = str(item.get("id") or f"entry {n + 1}")
-    register = str(item.get("register") or "").strip()
-    if item.get("rule") is True:
-      ratio = None
-    else:
-      try:
-        demand, capacity = float(item["demand"]), float(item["capacity"])
-        if capacity <= 0:
-          raise ValueError("capacity must be positive")
-        ratio = demand / capacity
-      except (KeyError, TypeError, ValueError) as exc:
-        problems.append(f"{ident}: needs numeric demand and capacity ({exc})")
-        continue
-      if ratio > 1.0:
-        failing.append([ident, round(ratio, 3)])
-      if ratio < GOVERNING_RATIO:
-        continue
-    if len(register) < MIN_EVIDENCE_CHARS:
-      problems.append(f"{ident}: governs but has no register text")
-      continue
-    governing.append([ident, register, None if ratio is None else round(ratio, 3)])
-  return governing, failing, problems
-
-
-async def governing_check(session, project="", graded=()):
-  """Checks the design against the worker's own recomputed check table.
-
-  Returns:
-    "" when every check passes and each governing row is in the graded
-    files, otherwise the reason the finish is refused.
-  """
-  try:
-    text = (await session.read_file(CHECKS)).decode("utf-8", "replace")
-  except taskbridge.TaskError:
-    await session.log("governing check: no check table")
-    return (
-        f"[Governing check: {CHECKS} is missing. Compute each numeric check"
-        " (demand, capacity) and each applying rule in Python and write the"
-        " table as the instructions describe.]"
-    )
-  governing, failing, problems = read_checks(text)
-  claims = [[f"register row {ident}", register] for ident, register, _ in governing]
-  missing = await verify_evidence(session, claims, project, graded)
-  await session.log(
-      f"governing check: {len(governing)} governing, {len(failing)} failing,"
-      f" {len(problems)} unusable, {len(missing)} not in the graded files"
-  )
-  notes = []
-  if failing:
-    shown = "; ".join(f"{i} ratio {r}" for i, r in failing[:SHOW_OPEN])
-    notes.append(f"the design fails {len(failing)} check(s): {shown}. Change the design")
-  if problems:
-    notes.append("unusable entries: " + "; ".join(problems[:SHOW_OPEN]))
-  if missing:
-    shown = "; ".join(f"{p[len('register row '):]} :: {t[:60]}" for p, t, _ in missing[:SHOW_OPEN])
-    notes.append(
-        f"{len(missing)} governing requirement(s) have no row in the graded"
-        f" deliverable: {shown}. Add a register row for each"
-    )
-  return f"[Governing check: {'. '.join(notes)}.]" if notes else ""
 
 
 def coverage_note(state, floor=0):
@@ -855,8 +760,6 @@ async def solve(session):
               checklist=CHECKLIST,
               helper=HELPER_NOTE if helper else "",
               targets=targets,
-              checks=CHECKS,
-              ratio=GOVERNING_RATIO,
           ),
       },
       {"role": "user", "content": session.instruction},
