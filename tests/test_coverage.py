@@ -110,6 +110,49 @@ class VisibleTextTests(unittest.TestCase):
         self.assertEqual(serve.visible(None), "")
 
 
+class ContextBudgetTests(unittest.TestCase):
+    """Run 1212-1611: the conversation outgrew the per-minute token quota and every call failed."""
+
+    def convo(self, n, size=20_000):
+        msgs = [{"role": "system", "content": "sys"}, {"role": "user", "content": "task"}]
+        for i in range(n):
+            msgs.append({"role": "assistant", "content": "", "tool_calls": [{"id": str(i)}]})
+            msgs.append({"role": "tool", "tool_call_id": str(i), "content": f"result {i} " + "x" * size})
+        return msgs
+
+    def test_estimate_grows_with_content(self):
+        self.assertGreater(serve.approx_tokens(self.convo(10)), serve.approx_tokens(self.convo(2)))
+
+    def test_fits_budget_by_cutting_oldest_results_first(self):
+        msgs, s = self.convo(49), AnalystSession(None)
+        self.assertGreater(serve.approx_tokens(msgs), 200_000)
+        size = run(serve.fit_budget(s, msgs, budget=60_000))
+        self.assertLessEqual(size, 60_000)
+        self.assertTrue(msgs[3]["content"].endswith("run the tool again if needed]"))  # oldest cut
+        self.assertEqual(len(msgs[-1]["content"]), len("result 48 ") + 20_000)        # newest kept
+        self.assertIn("context full", s.logs[0])
+
+    def test_small_conversation_untouched(self):
+        msgs = self.convo(3)
+        before = json.dumps(msgs)
+        run(serve.fit_budget(AnalystSession(None), msgs, budget=60_000))
+        self.assertEqual(json.dumps(msgs), before)
+
+    def test_stops_when_nothing_left_to_cut(self):
+        msgs = [{"role": "user", "content": "y" * 400_000}]
+        self.assertGreater(run(serve.fit_budget(AnalystSession(None), msgs, budget=1_000)), 1_000)
+
+    def test_token_quota_429_cuts_and_retries(self):
+        class Quota(Exception):
+            status_code = 429
+            def __str__(self):
+                return "Error code: 429 GenerateContentInputTokensPerModelPerMinute-FreeTier"
+        msgs, s = self.convo(6), AnalystSession(None)
+        retry = run(serve.recover(s, msgs, Quota(), iter([0]), serve.WRAP_UP_SEC))
+        self.assertTrue(retry)
+        self.assertTrue(msgs[3]["content"].endswith("run the tool again if needed]"))
+
+
 class FakeMessage:
     def __init__(self, content):
         self.content, self.tool_calls = content, None

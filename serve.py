@@ -145,6 +145,13 @@ CONTEXT_FULL = re.compile(
     re.I,
 )
 CUT_KEEP = 1000  # characters a tool result keeps once the context is full
+# Every call resends the whole conversation, so its size is both the cost and,
+# on free tiers, a wall: a request larger than the per-minute input-token
+# quota fails forever. Before each call, old tool results are cut until the
+# estimate fits this budget (about 4 characters per token).
+CONTEXT_BUDGET = int(os.environ.get("CONTEXT_BUDGET_TOKENS", "120000"))
+# How a 429 says the per-minute input-token quota, not the request count, ran out.
+TOKEN_QUOTA = re.compile(r"input.?token", re.I)
 # times in a row an empty or cut-off reply gets a "continue" before the run
 # stops
 MAX_NUDGES = 3
@@ -386,6 +393,8 @@ async def recover(session, messages, exc, waits, until):
   status = getattr(exc, "status_code", None)  # None: no HTTP answer
   if status == 400 and CONTEXT_FULL.search(str(exc)):
     return await shorten(session, messages)
+  if status == 429 and TOKEN_QUOTA.search(str(exc)):
+    await shorten(session, messages)  # a smaller request may fit the quota
   wait = next(waits, None)
   if wait is None or not (
       status is None or status in (408, 409, 429) or status >= 500
@@ -430,6 +439,25 @@ async def shorten(session, messages):
     )
   await session.log(f"context full: cut {len(cut)} old tool results")
   return True
+
+
+def approx_tokens(messages):
+  """Estimates a conversation's input tokens at 4 characters per token."""
+  return sum(len(json.dumps(m, ensure_ascii=False)) for m in messages) // 4
+
+
+async def fit_budget(session, messages, budget=None):
+  """Cuts old tool results until the conversation fits `budget` tokens.
+
+  Returns:
+    The estimated size after cutting (it can stay over the budget when no
+    long tool result is left to cut).
+  """
+  budget = CONTEXT_BUDGET if budget is None else budget
+  size = approx_tokens(messages)
+  while size > budget and await shorten(session, messages):
+    size = approx_tokens(messages)
+  return size
 
 
 async def checklist(session):
@@ -570,6 +598,7 @@ async def analyze(session):
     left = session.time_left()
     if left is not None and left < 4 * WRAP_UP_SEC:
       break  # leave the time to the worker
+    await fit_budget(session, messages)
     try:
       reply = await client.chat.completions.create(
           model=MODEL,
@@ -756,6 +785,7 @@ async def solve(session):
       if out_of_steps and not out_of_time:
         await session.log(f"step budget of {MAX_STEPS} calls used up")
       messages.append(dict(WRAP_UP if out_of_time else STEPS_UP))
+    await fit_budget(session, messages)
     try:  # a call still running when the wrap-up starts is stopped
       reply = await asyncio.wait_for(
           client.chat.completions.create(
