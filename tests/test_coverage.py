@@ -7,15 +7,22 @@ sys.path.insert(0, os.path.expanduser("~/my-harness"))
 import serve, taskbridge  # noqa: E402
 
 
+EASY_CHECKS = '[{"id": "R0", "demand": 1, "capacity": 10}]'  # nothing governs
+
+
 class FakeSession:
-    def __init__(self, text=None):
-        self.text = text
+    def __init__(self, text=None, checks=None):
+        self.text, self.checks = text, checks
 
     async def read_file(self, path):
-        assert path == serve.CHECKLIST
-        if self.text is None:
+        if path == serve.CHECKS:
+            data = self.checks
+        else:
+            assert path == serve.CHECKLIST
+            data = self.text
+        if data is None:
             raise taskbridge.TaskError("No such file")
-        return self.text.encode()
+        return data.encode()
 
 
 def run(coro):
@@ -70,12 +77,16 @@ class ChecklistTests(unittest.TestCase):
         self.assertIn("No checklist yet", serve.coverage_note(None))
 
     def test_system_prompt_names_checklist(self):
-        text = serve.SYSTEM.format(workdir="/app", checklist=serve.CHECKLIST, helper="", targets="")
+        text = serve.SYSTEM.format(workdir="/app", checklist=serve.CHECKLIST, helper="", targets="",
+                                   checks=serve.CHECKS, ratio=serve.GOVERNING_RATIO)
         self.assertIn(serve.CHECKLIST, text)
+        self.assertIn(serve.CHECKS, text)
+        self.assertIn('{"id": "R12"', text)  # JSON braces survive format()
 
     def test_system_prompt_names_graded_files(self):
         targets = serve.TARGETS_NOTE.format(files="/p/output/a.zip", workdir="/fs", project="/p")
-        text = serve.SYSTEM.format(workdir="/fs", checklist=serve.CHECKLIST, helper="", targets=targets)
+        text = serve.SYSTEM.format(workdir="/fs", checklist=serve.CHECKLIST, helper="", targets=targets,
+                                   checks=serve.CHECKS, ratio=0.8)
         self.assertIn("Graded files: /p/output/a.zip", text)
         self.assertIn("cd /p first", text)
 
@@ -91,6 +102,79 @@ class ChecklistTests(unittest.TestCase):
         text = serve.ANALYST.format(workdir="/app", checklist=serve.CHECKLIST)
         for section in ("## Domain", "## Deliverables", "## Requirements", "## Hard limits", "## Conflicts"):
             self.assertIn(section, text)
+
+
+class ReadChecksTests(unittest.TestCase):
+    """#12: governing = ratio at the threshold or above, or a rule that applies."""
+
+    def test_bag_example_weight_governs_length_does_not(self):
+        table = json.dumps([
+            {"id": "weight", "demand": 6.8, "capacity": 7, "register": "Bag 7 kg"},
+            {"id": "length", "demand": 40, "capacity": 56, "register": "Bag 56 cm"},
+        ])
+        governing, failing, problems = serve.read_checks(table)
+        self.assertEqual([g[0] for g in governing], ["weight"])
+        self.assertEqual(governing[0][2], 0.971)
+        self.assertEqual((failing, problems), ([], []))
+
+    def test_rule_always_governs(self):
+        governing, _, _ = serve.read_checks('[{"id": "R3", "rule": true, "register": "LRFD"}]')
+        self.assertEqual(governing, [["R3", "LRFD", None]])
+
+    def test_harness_recomputes_ratio_not_model_claim(self):
+        table = '[{"id": "R1", "demand": 900, "capacity": 1000, "ratio": 0.1, "register": "R1 row"}]'
+        self.assertEqual(serve.read_checks(table)[0][0][2], 0.9)
+
+    def test_failing_check_reported(self):
+        _, failing, _ = serve.read_checks('[{"id": "F1", "demand": 560, "capacity": 500, "register": "F1"}]')
+        self.assertEqual(failing, [["F1", 1.12]])
+
+    def test_unusable_entries_reported(self):
+        table = json.dumps([{"id": "A", "demand": 5}, {"id": "B", "demand": 9, "capacity": 10},
+                            {"id": "C", "demand": 1, "capacity": 0}, "text"])
+        _, _, problems = serve.read_checks(table)
+        self.assertEqual(len(problems), 4)
+        self.assertTrue(any("B: governs but has no register text" in p for p in problems))
+
+    def test_bad_json_and_empty_list(self):
+        self.assertIn("not valid JSON", serve.read_checks("{oops")[2][0])
+        self.assertIn("non-empty JSON list", serve.read_checks("[]")[2][0])
+
+
+class GoverningCheckTests(unittest.TestCase):
+    def setUp(self):
+        import tempfile, zipfile
+        d = tempfile.mkdtemp()
+        self.graded = os.path.join(d, "submission.zip")
+        with zipfile.ZipFile(self.graded, "w") as z:
+            z.writestr("register.csv", "id,clause,value\nR7,Sec 12.11.2 wall anchorage,280 plf\n")
+
+    def gate(self, checks):
+        return run(serve.governing_check(GateSession("", checks=checks), "", [self.graded]))
+
+    def test_missing_table_refused(self):
+        self.assertIn("is missing", self.gate(None))
+
+    def test_passes_when_governing_row_in_graded_zip(self):
+        table = '[{"id": "R7", "demand": 270, "capacity": 280, "register": "Sec 12.11.2 wall anchorage"}]'
+        self.assertEqual(self.gate(table), "")
+
+    def test_refuses_governing_row_missing_from_register(self):
+        table = '[{"id": "R9", "demand": 95, "capacity": 100, "register": "Table 12.2-1 R = 4"}]'
+        note = self.gate(table)
+        self.assertIn("no row in the graded deliverable", note)
+        self.assertIn("R9", note)
+
+    def test_refuses_failing_design(self):
+        table = '[{"id": "R7", "demand": 300, "capacity": 280, "register": "Sec 12.11.2 wall anchorage"}]'
+        self.assertIn("design fails 1 check(s): R7 ratio 1.071", self.gate(table))
+
+    def test_finish_check_runs_governing_after_evidence(self):
+        text = "- [x] R7 => evidence: x :: wall anchorage\n"
+        table = '[{"id": "R9", "rule": true, "register": "no field welding"}]'
+        s = GateSession(text, checks=table)
+        note = run(serve.finish_check(s, 1, "", [self.graded]))
+        self.assertIn("Governing check", note)
 
 
 class VisibleTextTests(unittest.TestCase):
@@ -252,6 +336,10 @@ class VerifyScriptTests(unittest.TestCase):
 
 class GateSession(AnalystSession):
     """Fake session whose exec runs the VERIFY command locally."""
+
+    def __init__(self, text, checks=EASY_CHECKS):
+        super().__init__(text)
+        self.checks = checks
 
     async def exec(self, command, timeout_sec=120):
         import subprocess
