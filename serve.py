@@ -63,6 +63,10 @@ BOX = re.compile(r"^\s*[-*]\s*\[([ xX])\]\s*(.+)$", re.M)
 EVIDENCE = re.compile(r"=>\s*evidence:\s*(\S+)\s*::\s*(.+?)\s*$", re.I)
 NOT_APPLICABLE = re.compile(r"=>\s*n/?a:\s*\S", re.I)
 MIN_EVIDENCE_CHARS = 3  # shorter text matches almost any file
+# A tested helper copied into the task container: cheapest feasible design by
+# exhaustive search over discrete options (catalog items, sizes, spacings).
+HELPER_SRC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "designsearch.py")
+HELPER_DST = "/tmp/harness/designsearch.py"
 # Runs in the task container: opens each cited file (looking inside zip, xlsx,
 # docx and nested archives) and prints the claims whose text is not found.
 VERIFY = r"""
@@ -135,7 +139,18 @@ The text is a value, clause number or phrase you wrote into that file (a .md, .j
 .zip is searched inside). If an item truly does not apply, write `- [x] <line> => n/a: <reason>`. A tick without \
 evidence counts as open, and before you finish the harness opens each cited file and checks the text is there. If \
 you find a requirement the analysis missed, add a line; never delete a line. You will see the open lines every \
-turn, and you cannot finish while lines stay open."""
+turn, and you cannot finish while lines stay open.{helper}"""
+
+HELPER_NOTE = """
+
+When a design choice comes from discrete options (catalog items, member sizes, patterns, spacings) and the task \
+rewards the cheapest design that meets every requirement, do not pick by judgment: write cost and check functions \
+in Python and search every combination with the tested helper in the container:
+`import sys; sys.path.insert(0, "/tmp/harness"); from designsearch import search`
+`r = search(options={"deck": [...], "spacing_in": range(12, 49, 6)}, cost=lambda d: ..., feasible=lambda d: \
+(ok, "reason"))`
+`r["best"]` is the cheapest design that passes every check, and `r["rejected"]` lists the cheaper designs that \
+failed and why (use them for the rejected alternatives). Put every requirement into `feasible`."""
 
 # The analyst runs first, in its own short conversation, so the requirements
 # are read with a clean context instead of being listed in passing.
@@ -504,6 +519,21 @@ async def analyze(session):
   return text
 
 
+async def install_helper(session):
+  """Copies designsearch.py into the task container.
+
+  Returns:
+    Whether it was copied; when not, the prompt leaves the helper out.
+  """
+  try:
+    with open(HELPER_SRC, encoding="utf-8") as fh:
+      await session.write_file(HELPER_DST, fh.read())
+    return True
+  except (OSError, taskbridge.TaskError) as exc:
+    await session.log(f"design search helper not installed: {exc!r}"[:200])
+    return False
+
+
 async def finish_check(session, floor):
   """Decides whether the model may finish.
 
@@ -574,11 +604,14 @@ async def solve(session):
   """
   analysis = await analyze(session)
   floor = len(BOX.findall(analysis))  # lines the worker may tick, not delete
+  helper = await install_helper(session)
   messages = [
       {
           "role": "system",
           "content": SYSTEM.format(
-              workdir=session.workdir, checklist=CHECKLIST
+              workdir=session.workdir,
+              checklist=CHECKLIST,
+              helper=HELPER_NOTE if helper else "",
           ),
       },
       {"role": "user", "content": session.instruction},

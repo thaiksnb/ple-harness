@@ -70,7 +70,7 @@ class ChecklistTests(unittest.TestCase):
         self.assertIn("No checklist yet", serve.coverage_note(None))
 
     def test_system_prompt_names_checklist(self):
-        text = serve.SYSTEM.format(workdir="/app", checklist=serve.CHECKLIST)
+        text = serve.SYSTEM.format(workdir="/app", checklist=serve.CHECKLIST, helper="")
         self.assertIn(serve.CHECKLIST, text)
 
     def test_note_flags_deleted_lines(self):
