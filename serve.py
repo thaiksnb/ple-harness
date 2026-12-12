@@ -40,6 +40,14 @@ WRAP_UP = {
     "role": "user",
     "content": "Time is almost up. Stop and reply with your summary.",
 }
+# Most model calls one task may use. Each tool step costs one call, and every
+# call resends the whole conversation, so the cost grows faster than the step
+# count. Reaching it starts the same wrap-up as running out of time.
+MAX_STEPS = int(os.environ.get("MAX_STEPS", "100"))
+STEPS_UP = {
+    "role": "user",
+    "content": "The step budget is used up. Stop and reply with your summary.",
+}
 RESULT_CHARS = 20_000  # a longer tool result loses its middle
 # Seconds between retries once the SDK's own quick retries are exhausted.
 RETRY_WAITS = (5, 15, 30, 60, 120)
@@ -293,12 +301,17 @@ async def solve(session):
       {"role": "user", "content": session.instruction},
   ]
   # head: the start of an answer cut off at the output limit
-  nudges, head, waits = 0, "", iter(RETRY_WAITS)
+  nudges, head, waits, steps = 0, "", iter(RETRY_WAITS), 0
   while True:
     left = session.time_left()  # None when the task has no time limit
-    wrap_up = left is not None and left < WRAP_UP_SEC
-    if wrap_up and messages[-1:] != [WRAP_UP]:  # asked once, also on a retry
-      messages.append(dict(WRAP_UP))
+    out_of_time = left is not None and left < WRAP_UP_SEC
+    out_of_steps = steps >= MAX_STEPS
+    wrap_up = out_of_time or out_of_steps
+    # asked once, also on a retry
+    if wrap_up and messages[-1:] not in ([WRAP_UP], [STEPS_UP]):
+      if out_of_steps and not out_of_time:
+        await session.log(f"step budget of {MAX_STEPS} calls used up")
+      messages.append(dict(WRAP_UP if out_of_time else STEPS_UP))
     try:  # a call still running when the wrap-up starts is stopped
       reply = await asyncio.wait_for(
           client.chat.completions.create(
@@ -318,6 +331,7 @@ async def solve(session):
         continue
       raise
     waits = iter(RETRY_WAITS)
+    steps += 1
     if reply.usage:
       details = getattr(reply.usage, "prompt_tokens_details", None)
       await session.usage(
