@@ -48,6 +48,14 @@ STEPS_UP = {
     "role": "user",
     "content": "The step budget is used up. Stop and reply with your summary.",
 }
+# Coverage: the model keeps a checklist of every requirement in the task
+# container, outside every graded folder. Each turn the harness shows the open
+# lines at the end of the conversation, where a small model attends best, and
+# a reply that tries to finish with open lines is sent back this many times.
+CHECKLIST = "/tmp/harness/checklist.md"
+MAX_COVERAGE_NUDGES = 5
+SHOW_OPEN = 12  # open lines quoted per reminder
+BOX = re.compile(r"^\s*[-*]\s*\[([ xX])\]\s*(.+)$", re.M)
 RESULT_CHARS = 20_000  # a longer tool result loses its middle
 # Seconds between retries once the SDK's own quick retries are exhausted.
 RETRY_WAITS = (5, 15, 30, 60, 120)
@@ -81,7 +89,13 @@ SYSTEM = """You are an expert engineer working on a task in a Linux container wi
 act inside it, and bash starts in {workdir}. Read the task and the files it points to before you start. Compute with \
 code, not by hand. Write each deliverable exactly where and in the format the task asks, then open it again to check \
 it. When you are done, reply without calling a tool: a short summary of each deliverable, where it is, and the key \
-results."""
+results.
+
+Before any other work, read the task and every file it points to, then write the checklist file {checklist}: one \
+line per distinct requirement, written `- [ ] <requirement>`. List every numbered item, table row, required file, \
+check and format rule the task asks for; when unsure, add the line. Mark a line `- [x]` only after its result is in \
+the deliverable. If an item truly cannot be done, mark it `- [x]` and add the reason on that line. You will see the \
+open lines every turn, and you cannot finish while lines stay open."""
 
 
 def tool(name, description, **params):
@@ -287,6 +301,43 @@ async def shorten(session, messages):
   return True
 
 
+async def checklist(session):
+  """Reads the model's checklist from the task container.
+
+  Args:
+    session: Active `taskbridge.Session` for the task.
+
+  Returns:
+    `(done, open_items)`, or `None` when the file is missing or has no
+    `- [ ]` / `- [x]` lines.
+  """
+  try:
+    text = (await session.read_file(CHECKLIST)).decode("utf-8", "replace")
+  except taskbridge.TaskError:
+    return None
+  boxes = BOX.findall(text)
+  if not boxes:
+    return None
+  return (
+      sum(mark != " " for mark, _ in boxes),
+      [item.strip() for mark, item in boxes if mark == " "],
+  )
+
+
+def coverage_note(state):
+  """Formats the checklist state as a one-line reminder for the model."""
+  if state is None:
+    return f"[No checklist yet: write {CHECKLIST} before other work.]"
+  done, still_open = state
+  total = done + len(still_open)
+  if not still_open:
+    return f"[Checklist: all {total} lines done.]"
+  shown = "; ".join(item[:120] for item in still_open[:SHOW_OPEN])
+  more = len(still_open) - SHOW_OPEN
+  extra = f" (+{more} more in {CHECKLIST})" if more > 0 else ""
+  return f"[Checklist: {done} of {total} done. Open: {shown}{extra}]"
+
+
 async def solve(session):
   """Runs the minimal tool-calling loop on `session` until completion.
 
@@ -297,11 +348,17 @@ async def solve(session):
     The final summary message from the model.
   """
   messages = [
-      {"role": "system", "content": SYSTEM.format(workdir=session.workdir)},
+      {
+          "role": "system",
+          "content": SYSTEM.format(
+              workdir=session.workdir, checklist=CHECKLIST
+          ),
+      },
       {"role": "user", "content": session.instruction},
   ]
   # head: the start of an answer cut off at the output limit
   nudges, head, waits, steps = 0, "", iter(RETRY_WAITS), 0
+  coverage_nudges = 0  # finishes refused because checklist lines were open
   while True:
     left = session.time_left()  # None when the task has no time limit
     out_of_time = left is not None and left < WRAP_UP_SEC
@@ -353,7 +410,29 @@ async def solve(session):
     # endpoint's own fields.
     turn = message.model_dump(exclude_none=True)
     if wrap_up or not message.tool_calls:
-      if wrap_up or (message.content and not cut) or nudges == MAX_NUDGES:
+      wants_to_finish = bool(message.content) and not cut
+      if (
+          wants_to_finish
+          and not wrap_up
+          and coverage_nudges < MAX_COVERAGE_NUDGES
+      ):
+        # The model says it is done; the checklist decides.
+        state = await checklist(session)
+        if state is None or state[1]:
+          coverage_nudges += 1
+          note = coverage_note(state)
+          await session.log(f"finish refused ({coverage_nudges}): {note[:200]}")
+          messages.append(turn)
+          messages.append({
+              "role": "user",
+              "content": (
+                  f"Not finished yet. {note} Work on the open lines, put each"
+                  " result into the deliverable, and tick the line when it is"
+                  " there."
+              ),
+          })
+          continue
+      if wrap_up or wants_to_finish or nudges == MAX_NUDGES:
         return session.final_message
       nudges, head = nudges + 1, text
       if message.content:  # cut off at the output limit
@@ -377,6 +456,8 @@ async def solve(session):
       messages.append(
           {"role": "tool", "tool_call_id": call["id"], "content": content}
       )
+    # The latest message is where a small model looks: remind it what is open.
+    messages[-1]["content"] += "\n" + coverage_note(await checklist(session))
     if left is not None:
       messages[-1][
           "content"
