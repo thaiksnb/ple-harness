@@ -23,6 +23,7 @@ import asyncio
 import json
 import os
 import re
+import shlex
 
 import openai
 import taskbridge
@@ -56,6 +57,42 @@ CHECKLIST = "/tmp/harness/checklist.md"
 MAX_COVERAGE_NUDGES = 5
 SHOW_OPEN = 12  # open lines quoted per reminder
 BOX = re.compile(r"^\s*[-*]\s*\[([ xX])\]\s*(.+)$", re.M)
+# A tick counts only with evidence the harness can check, or a stated reason:
+#   - [x] <line> => evidence: <deliverable path> :: <exact text in that file>
+#   - [x] <line> => n/a: <reason>
+EVIDENCE = re.compile(r"=>\s*evidence:\s*(\S+)\s*::\s*(.+?)\s*$", re.I)
+NOT_APPLICABLE = re.compile(r"=>\s*n/?a:\s*\S", re.I)
+MIN_EVIDENCE_CHARS = 3  # shorter text matches almost any file
+# Runs in the task container: opens each cited file (looking inside zip, xlsx,
+# docx and nested archives) and prints the claims whose text is not found.
+VERIFY = r"""
+import html, io, json, re, sys, zipfile
+def norm(s):
+    return re.sub(r"\s+", " ", html.unescape(s)).strip().lower()
+def texts(data, depth=0):
+    if depth < 3 and data[:2] == b"PK":
+        try:
+            z = zipfile.ZipFile(io.BytesIO(data))
+            for name in z.namelist():
+                yield from texts(z.read(name), depth + 1)
+            return
+        except Exception:
+            pass
+    raw = data.decode("utf-8", "replace")
+    yield raw
+    yield re.sub(r"<[^>]+>", " ", raw)
+failed = []
+for path, needle in json.loads(sys.argv[1]):
+    try:
+        data = open(path, "rb").read()
+    except Exception as exc:
+        failed.append([path, needle, "cannot open: " + type(exc).__name__])
+        continue
+    want = norm(needle)
+    if not any(want in norm(t) for t in texts(data)):
+        failed.append([path, needle, "text not found in the file"])
+print(json.dumps(failed))
+"""
 RESULT_CHARS = 20_000  # a longer tool result loses its middle
 # Seconds between retries once the SDK's own quick retries are exhausted.
 RETRY_WAITS = (5, 15, 30, 60, 120)
@@ -91,10 +128,14 @@ code, not by hand. Write each deliverable exactly where and in the format the ta
 it. When you are done, reply without calling a tool: a short summary of each deliverable, where it is, and the key \
 results.
 
-A requirements analysis of this task is in {checklist}; its text follows the task below. Work through its lines. \
-Mark a line `- [x]` only after its result is in the deliverable. If you find a requirement it missed, add a line; \
-never delete a line. If an item truly cannot be done, mark it `- [x]` and add the reason on that line. You will see \
-the open lines every turn, and you cannot finish while lines stay open."""
+A requirements analysis of this task is in {checklist}; its text follows the task below. Work through its lines \
+and tick each one as soon as its result is in a deliverable, with evidence the harness can check:
+`- [x] <line> => evidence: <deliverable file path> :: <short exact text from that file>`
+The text is a value, clause number or phrase you wrote into that file (a .md, .json, .csv, .xlsx, .docx, .dxf or \
+.zip is searched inside). If an item truly does not apply, write `- [x] <line> => n/a: <reason>`. A tick without \
+evidence counts as open, and before you finish the harness opens each cited file and checks the text is there. If \
+you find a requirement the analysis missed, add a line; never delete a line. You will see the open lines every \
+turn, and you cannot finish while lines stay open."""
 
 # The analyst runs first, in its own short conversation, so the requirements
 # are read with a clean context instead of being listed in passing.
@@ -341,13 +382,58 @@ async def checklist(session):
     text = (await session.read_file(CHECKLIST)).decode("utf-8", "replace")
   except taskbridge.TaskError:
     return None
+  parsed = parse_checklist(text)
+  return None if parsed is None else parsed[:2]
+
+
+def parse_checklist(text):
+  """Splits checklist text into done lines, open lines and evidence claims.
+
+  A ticked line is done only with `=> evidence: <path> :: <text>` (text of
+  at least `MIN_EVIDENCE_CHARS`) or `=> n/a: <reason>`; otherwise it stays
+  open, marked "(no evidence)".
+
+  Returns:
+    `(done, open_items, claims, not_applicable)` where `claims` lists
+    `[path, text]` pairs to verify, or `None` when there are no box lines.
+  """
   boxes = BOX.findall(text)
   if not boxes:
     return None
-  return (
-      sum(mark != " " for mark, _ in boxes),
-      [item.strip() for mark, item in boxes if mark == " "],
-  )
+  done, still_open, claims, not_applicable = 0, [], [], 0
+  for mark, item in boxes:
+    item = item.strip()
+    if mark == " ":
+      still_open.append(item)
+      continue
+    found = EVIDENCE.search(item)
+    if found and len(found.group(2)) >= MIN_EVIDENCE_CHARS:
+      done += 1
+      claims.append([found.group(1), found.group(2)])
+    elif NOT_APPLICABLE.search(item):
+      done += 1
+      not_applicable += 1
+    else:
+      still_open.append(f"(no evidence) {item}")
+  return done, still_open, claims, not_applicable
+
+
+async def verify_evidence(session, claims):
+  """Checks in the task container that each cited text is in its file.
+
+  Returns:
+    The failed claims as `[path, text, reason]`, or `[]` when all pass or
+    the check itself cannot run (logged; the finish is then not blocked).
+  """
+  if not claims:
+    return []
+  command = f"python3 -c {shlex.quote(VERIFY)} {shlex.quote(json.dumps(claims))}"
+  try:
+    result = await session.exec(command, timeout_sec=120)
+    return json.loads(result["output"].strip().splitlines()[-1])
+  except (taskbridge.TaskError, ValueError, IndexError, KeyError) as exc:
+    await session.log(f"evidence check could not run: {exc!r}"[:200])
+    return []
 
 
 async def analyze(session):
@@ -416,6 +502,40 @@ async def analyze(session):
       f" ({sure} sure, {unsure} unsure)"
   )
   return text
+
+
+async def finish_check(session, floor):
+  """Decides whether the model may finish.
+
+  Returns:
+    "" to allow the finish, or the reason it is refused (open or deleted
+    lines, ticks without evidence, or evidence not found in its file).
+  """
+  try:
+    text = (await session.read_file(CHECKLIST)).decode("utf-8", "replace")
+  except taskbridge.TaskError:
+    text = ""
+  parsed = parse_checklist(text)
+  if parsed is None:
+    return coverage_note(None, floor)
+  done, still_open, claims, not_applicable = parsed
+  if still_open or done < floor:
+    return coverage_note((done, still_open), floor)
+  failed = await verify_evidence(session, claims)
+  await session.log(
+      f"finish check: {done} lines done ({not_applicable} n/a),"
+      f" evidence {len(claims) - len(failed)}/{len(claims)} found"
+  )
+  if not failed:
+    return ""
+  shown = "; ".join(
+      f"{path} :: {needle[:60]} ({why})" for path, needle, why in failed[:SHOW_OPEN]
+  )
+  return (
+      f"[Evidence check: {len(failed)} of {len(claims)} cited texts were not"
+      f" found. {shown}. Put the result into that file, or fix the citation,"
+      " then tick again.]"
+  )
 
 
 def coverage_note(state, floor=0):
@@ -531,11 +651,10 @@ async def solve(session):
           and not wrap_up
           and coverage_nudges < MAX_COVERAGE_NUDGES
       ):
-        # The model says it is done; the checklist decides.
-        state = await checklist(session)
-        if state is None or state[1] or state[0] + len(state[1]) < floor:
+        # The model says it is done; the checklist and its evidence decide.
+        note = await finish_check(session, floor)
+        if note:
           coverage_nudges += 1
-          note = coverage_note(state, floor)
           await session.log(f"finish refused ({coverage_nudges}): {note[:200]}")
           messages.append(turn)
           messages.append({

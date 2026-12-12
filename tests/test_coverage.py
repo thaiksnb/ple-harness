@@ -1,5 +1,5 @@
 """Offline tests for the checklist gate in serve.py (no model, no container)."""
-import asyncio, os, sys, unittest
+import asyncio, json, os, sys, unittest
 
 os.environ.setdefault("MODEL_NAME", "test-model")
 os.environ.setdefault("OPENAI_API_KEY", "unused")
@@ -30,10 +30,29 @@ class ChecklistTests(unittest.TestCase):
         self.assertIsNone(run(serve.checklist(FakeSession("just notes\n"))))
 
     def test_counts_done_and_open(self):
-        text = "- [x] compute base shear\n- [ ] collector forces\n* [X] zip it\n- [ ] drift check\n"
+        text = ("- [x] compute base shear => evidence: out/calc.md :: V = 120 kips\n- [ ] collector forces\n"
+                "* [X] zip it => n/a: no zip asked\n- [ ] drift check\n")
         done, still_open = run(serve.checklist(FakeSession(text)))
         self.assertEqual(done, 2)
         self.assertEqual(still_open, ["collector forces", "drift check"])
+
+    def test_tick_without_evidence_stays_open(self):
+        done, still_open, claims, na = serve.parse_checklist("- [x] compute base shear\n")
+        self.assertEqual((done, claims, na), (0, [], 0))
+        self.assertEqual(still_open, ["(no evidence) compute base shear"])
+
+    def test_evidence_too_short_stays_open(self):
+        done, still_open, _, _ = serve.parse_checklist("- [x] R1 => evidence: a.md :: 5\n")
+        self.assertEqual(done, 0)
+        self.assertTrue(still_open[0].startswith("(no evidence)"))
+
+    def test_parse_collects_claims_and_na(self):
+        text = ("- [x] R1 - ASCE 7 => evidence: output/register.xlsx :: 12.11.2\n"
+                "- [x] R2 => N/A: other building\n- [ ] R3\n")
+        done, still_open, claims, na = serve.parse_checklist(text)
+        self.assertEqual((done, na), (2, 1))
+        self.assertEqual(claims, [["output/register.xlsx", "12.11.2"]])
+        self.assertEqual(still_open, ["R3"])
 
     def test_note_lists_open_lines(self):
         note = serve.coverage_note((1, ["a", "b"]))
@@ -130,6 +149,70 @@ class AnalyzeTests(unittest.TestCase):
 
     def test_returns_empty_when_no_file(self):
         self.assertEqual(run(serve.analyze(AnalystSession(None))), "")
+
+
+class VerifyScriptTests(unittest.TestCase):
+    """Runs the real VERIFY script locally on real files (as it runs in the container)."""
+
+    def setUp(self):
+        import tempfile, zipfile
+        self.dir = tempfile.mkdtemp()
+        self.md = os.path.join(self.dir, "basis.md")
+        with open(self.md, "w") as f:
+            f.write("Governing clause ASCE 7-22 §12.11.2,\n wall anchorage   280 plf\n")
+        inner = os.path.join(self.dir, "register.xlsx")
+        with zipfile.ZipFile(inner, "w") as z:  # xlsx-like: XML split across tags
+            z.writestr("xl/sharedStrings.xml", "<sst><si><t>Table 12.2-1</t></si><si><t>R &amp; Cd</t></si></sst>")
+        self.zip = os.path.join(self.dir, "submission.zip")
+        with zipfile.ZipFile(self.zip, "w") as z:  # nested: xlsx inside the zip
+            z.write(inner, "register.xlsx")
+
+    def check(self, claims):
+        import subprocess
+        out = subprocess.run([sys.executable, "-c", serve.VERIFY, json.dumps(claims)],
+                             capture_output=True, text=True, check=True).stdout
+        return json.loads(out.strip().splitlines()[-1])
+
+    def test_finds_text_in_plain_file_ignoring_spacing_and_case(self):
+        self.assertEqual(self.check([[self.md, "wall anchorage 280 PLF"]]), [])
+
+    def test_finds_text_inside_nested_archive_and_unescapes_xml(self):
+        self.assertEqual(self.check([[self.zip, "Table 12.2-1"], [self.zip, "R & Cd"]]), [])
+
+    def test_reports_missing_text_and_missing_file(self):
+        failed = self.check([[self.md, "Table 99"], [os.path.join(self.dir, "nope.md"), "x y z"]])
+        self.assertEqual([f[2] for f in failed], ["text not found in the file", "cannot open: FileNotFoundError"])
+
+
+class GateSession(AnalystSession):
+    """Fake session whose exec runs the VERIFY command locally."""
+
+    async def exec(self, command, timeout_sec=120):
+        import subprocess
+        out = subprocess.run(["bash", "-c", command.replace("python3 ", sys.executable + " ", 1)],
+                             capture_output=True, text=True)
+        return {"exit_code": out.returncode, "output": out.stdout + out.stderr}
+
+
+class FinishCheckTests(VerifyScriptTests):
+    def test_allows_finish_when_all_evidence_found(self):
+        text = f"- [x] R1 => evidence: {self.md} :: 280 plf\n- [x] R2 => n/a: not this building\n"
+        self.assertEqual(run(serve.finish_check(GateSession(text), floor=2)), "")
+
+    def test_refuses_when_evidence_not_found(self):
+        text = f"- [x] R1 => evidence: {self.md} :: 999 kips\n"
+        note = run(serve.finish_check(GateSession(text), floor=1))
+        self.assertIn("1 of 1 cited texts were not found", note)
+
+    def test_refuses_bulk_ticks_without_evidence(self):
+        text = "".join(f"- [x] requirement {n}\n" for n in range(71))
+        note = run(serve.finish_check(GateSession(text), floor=71))
+        self.assertIn("0 of 71 done", note)
+        self.assertIn("(no evidence)", note)
+
+    def test_refuses_deleted_lines(self):
+        text = f"- [x] R1 => evidence: {self.md} :: 280 plf\n"
+        self.assertIn("lines were deleted", run(serve.finish_check(GateSession(text), floor=5)))
 
 
 if __name__ == "__main__":
