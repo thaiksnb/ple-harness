@@ -118,6 +118,16 @@ class AnalyzeTests(unittest.TestCase):
         self.assertIn("requirements analyst", self.calls[0]["messages"][0]["content"])
         self.assertIn("analyst wrote 2 checklist lines", s.logs[-1])
 
+    def test_logs_confidence_counts(self):
+        s = AnalystSession("## Requirements\n- [ ] R1 - doc - 5 - (sure)\n- [ ] R2 - doc - 6 - (unsure)\n"
+                           "- [ ] R3 - doc - 7 - (Unsure)\n")
+        run(serve.analyze(s))
+        self.assertIn("3 checklist lines (1 sure, 2 unsure)", s.logs[-1])
+
+    def test_analyst_prompt_asks_for_confidence(self):
+        text = serve.ANALYST.format(workdir="/app", checklist=serve.CHECKLIST)
+        self.assertIn("(sure|unsure)", text)
+
     def test_returns_empty_when_no_file(self):
         self.assertEqual(run(serve.analyze(AnalystSession(None))), "")
 

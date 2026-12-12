@@ -110,14 +110,16 @@ standards, templates, revisions or addenda. Skim long standards for the clauses 
 ## Deliverables
 - [ ] <exact path> - <format> - <required keys, sheets, layers or sections>
 ## Requirements
-- [ ] <requirement> - <document> <clause/table/section> - <value or limit>
+- [ ] <requirement> - <document> <clause/table/section> - <value or limit> - (sure|unsure)
 ## Hard limits
-- [ ] <safety, capacity or must-pass constraint> - <source>
+- [ ] <safety, capacity or must-pass constraint> - <source> - (sure|unsure)
 ## Conflicts
-- [ ] <what disagrees> - <which source governs and why, e.g. a later revision supersedes an earlier one>
+- [ ] <what disagrees> - <which source governs and why, e.g. a later revision supersedes an earlier one> - (sure|unsure)
 
 List every numbered item, criterion, table row, load case, limit and format rule: completeness matters more than \
 brevity (a real task usually has 20 to 60 requirement lines). One requirement per line. When unsure, add the line.
+End each Requirements, Hard limits and Conflicts line with your confidence: (sure) when you read the value and its \
+source in the documents, (unsure) when you inferred it, could not find the clause, or the documents may disagree.
 3. Reply with the single word ANALYSIS-DONE once the file is written."""
 ANALYST_STEPS = 40  # model calls the analyst may use
 
@@ -406,7 +408,13 @@ async def analyze(session):
     text = (await session.read_file(CHECKLIST)).decode("utf-8", "replace")
   except taskbridge.TaskError:
     text = ""
-  await session.log(f"analyst wrote {len(BOX.findall(text))} checklist lines")
+  boxes = BOX.findall(text)
+  unsure = sum("(unsure)" in item.lower() for _, item in boxes)
+  sure = sum("(sure)" in item.lower() for _, item in boxes)
+  await session.log(
+      f"analyst wrote {len(boxes)} checklist lines"
+      f" ({sure} sure, {unsure} unsure)"
+  )
   return text
 
 
