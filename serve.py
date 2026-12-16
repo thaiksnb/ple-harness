@@ -249,10 +249,27 @@ def tool(name, description, **params):
   }
 
 
+# bash expands $ inside double quotes: in python3 -c "...", "$5,384,000"
+# reaches Python as ",384,000" and the deliverable loses its money values.
+INLINE_DOLLAR = re.compile(
+    r"""\bpython[0-9.]*\s+-c\s+"(?:[^"\\]|\\.)*\$(?:[0-9A-Za-z_{(])""",
+    re.S,
+)
+INLINE_DOLLAR_ERROR = (
+    "error: not run. This python -c script is in double quotes and contains"
+    " $ followed by a digit, letter, { or (, so bash would replace it before"
+    " Python sees it (\"$5,384,000\" becomes \",384,000\"). Save the script with"
+    " write_file and run python3 <file>, or use a quoted heredoc:"
+    " python3 - <<'EOF' ... EOF"
+)
+
+
 TOOLS = [
     tool(
         "bash",
-        "Run a bash command (120 s limit) and return its exit code and output.",
+        "Run a bash command (120 s limit) and return its exit code and output."
+        " For Python longer than one line, use write_file for a .py file or a"
+        " quoted heredoc (python3 - <<'EOF'), never python3 -c \"...\".",
         command="string",
     ),
     tool("read_file", "Read a text file.", path="string"),
@@ -355,6 +372,8 @@ async def run_tool(session, fn):
     )
   try:
     if name == "bash":
+      if INLINE_DOLLAR.search(args["command"]):
+        return INLINE_DOLLAR_ERROR
       result = await session.exec(args["command"])
       return clip(f"exit code {result['exit_code']}\n{result['output']}")
     if name == "read_file":
