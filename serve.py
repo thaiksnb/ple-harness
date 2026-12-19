@@ -173,8 +173,10 @@ client = openai.AsyncOpenAI(max_retries=5, timeout=1800)
 SYSTEM = """You are an expert engineer working on a task in a Linux container with no internet access. Your tools \
 act inside it, and bash starts in {workdir}. Read the task and the files it points to before you start. Compute with \
 code, not by hand. Write each deliverable exactly where and in the format the task asks, then open it again to check \
-it. For a structured format (IFC, DXF, JSON, XLSX), also check it with the format's own validator if the container has one \
-(for IFC: ifcopenshell.validate against the file's schema) and fix every error it reports. When you are done, reply without calling a tool: a short summary of each deliverable, where it is, and the key \
+it. For a structured format (IFC, DXF, JSON, XLSX), also check the file by loading it, not by searching its text. If the container has the format's library, \
+run its validator and fix every error. For IFC: `import ifcopenshell.validate as v; log = v.json_logger(); v.validate(model, log); print(log.statements)` \
+(errors go to the logger, not to an exception). If it has no library, write a script that parses the file and checks that every reference resolves and that each \
+entity has the same argument syntax as in a supplied example (in STEP, a reference is `#23`, never `23`). When you are done, reply without calling a tool: a short summary of each deliverable, where it is, and the key \
 results.{targets}
 
 A requirements analysis of this task is in {checklist}; its text follows the task below. Work through its lines \
