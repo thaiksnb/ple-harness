@@ -38,10 +38,18 @@ Read this before comparing scores.
   `artifacts/` were made with **`gemini-3.5-flash-lite`** through a free personal
   AI Studio key, because the author had no budget for Google Cloud billing. They
   are not evidence of how the declared model performs.
+- This departs from the starter kit's Fair play rule, which asks for artifacts made
+  with the declared `model_api`. It is stated here so that the organizers can
+  decide whether the entry is eligible.
 - The local judge was also `gemini-3.5-flash-lite`.
 - Only part of the 29 dev tasks was run. Missing tasks count as 0.
 - The artifacts come from several commits of this harness. `artifacts/manifest.json`
   records the harness digest of each run and has not been edited.
+
+## AI assistance
+
+An AI coding assistant, Claude Code, wrote most of the harness code and drafted
+the documentation and the writeup, under the author's direction.
 
 ## Run
 
