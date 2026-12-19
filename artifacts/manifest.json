@@ -1,0 +1,191 @@
+{
+  "format": 1,
+  "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
+  "created": "2026-12-19T11:21:21Z",
+  "harness": {
+    "name": "thai-ple-harness",
+    "model_api": "gemini/gemini-3.5-flash-lite",
+    "tree": "56901bcf7b8456f6353c275801e0927607ed5464b22a7b16d4614c004b9455c3",
+    "files": {
+      ".gitignore": "100644 fda3ba9bfb473fac576abce66431240652b74131",
+      "LICENSE": "100644 261eeb9e9f8b2b4b0d119366dda99c6fd7d35c64",
+      "README.md": "100644 16c622341f5fc78a465dc8027803355fee4c27fd",
+      "designsearch.py": "100755 970c7928ef47a3e414dfd206b9e37881dd0218d1",
+      "requirements.txt": "100644 13ba6dbe5a230d71da63dd42ee49e86f580056dc",
+      "serve.py": "100644 4c4cd8d1b469fb9f1d5bfb1e02cca97595b55f2a",
+      "submission.yaml": "100644 a3331b4a9179f15bab658f3d30ccf696a0825372",
+      "taskbridge.py": "100644 26cc3d6cf8dbcaed859731ce9a6881f4ca8bfe40",
+      "tests/test_coverage.py": "100755 1b234654a8dc9173e60c0619c401970a35e6ece2",
+      "tests/test_designsearch.py": "100755 42355bffe9c3e66f15c417b22321ad2f193f015e"
+    },
+    "commit": "f579a29950ab747b7c418bb4dbd50a1e1408b3c8",
+    "dirty": true
+  },
+  "tasks": {
+    "data-hall-mep-routing": {
+      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
+      "run": "1213-0904-data-hall-mep-routing",
+      "trial": "data-hall-mep-routing__qZwzTwk",
+      "ended": "ok",
+      "reward": 0.0,
+      "tree": "339b4ee71d69db93e4dd5fb7def46a0bdc579f6320043ce06592b7f809e088e3",
+      "files": {
+        "app/files/dc_model__hall_seed000_d000__mep_routing/output/solution.py": "e73dd23295046b81456223cc008c1da39722d5ef"
+      },
+      "final_message": "61eee59759d8761dbc83662d2fbf04dff67f3e5a",
+      "deleted": [],
+      "skipped": []
+    },
+    "fire-test-validation-memo": {
+      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
+      "run": "1213-0922-fire-test-validation-memo",
+      "trial": "fire-test-validation-memo__xTj3jDL",
+      "ended": "ok",
+      "reward": 1.0,
+      "tree": "339b4ee71d69db93e4dd5fb7def46a0bdc579f6320043ce06592b7f809e088e3",
+      "files": {
+        "app/files/Firm/QA/Reviews/CFDME-2025-041_peer_review_checklist.docx": "f17a1e542a95dddc301d99dbb35082b6a5383298",
+        "app/files/Projects/CFDME-2025-041_Ocotillo_WUI/Reports/CFDME-2025-041_Phase1_report_revB.docx": "e10a22f21ef515bd21f03715c71e6de08097c6f5",
+        "app/files/Projects/CFDME-2025-041_Ocotillo_WUI/Reports/CFDME-2025-041_Section7_Validation_Memo.docx": "b9ca6809b19d7eee906355e6a5d461fb0e00936e",
+        "app/files/create_memo.py": "10d278192408ce8cf9bf3dc867c4e85d68f720c5",
+        "app/files/output/CFDME-2025-041_Phase1_report_revB.docx": "b9ca6809b19d7eee906355e6a5d461fb0e00936e",
+        "app/files/output/CFDME-2025-041_Section7_Validation_Memo.docx": "b9ca6809b19d7eee906355e6a5d461fb0e00936e",
+        "app/files/update_checklist.py": "913d9d0c6241cabf554105982ac6256b85b04ee8"
+      },
+      "final_message": "cc60c0c99c035c59cec022abf3308944b018af81",
+      "deleted": [],
+      "skipped": []
+    },
+    "foundation-strategy": {
+      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
+      "run": "thai-ple-harness-20261214-123735",
+      "trial": "foundation-strategy__iKEiU38",
+      "ended": "ok",
+      "reward": 0.15,
+      "tree": "339b4ee71d69db93e4dd5fb7def46a0bdc579f6320043ce06592b7f809e088e3",
+      "files": {
+        "filesystem/dc_structural__foundation_strategy__blind/output/submission.zip": "d505b73b27456d2479998048b408385666eaea42"
+      },
+      "final_message": "0420e2c99d805fce21b3f8962da85538e73f2c01",
+      "deleted": [],
+      "skipped": []
+    },
+    "landscape-sheet-revision": {
+      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
+      "run": "thai-ple-harness-20261214-123735",
+      "trial": "landscape-sheet-revision__JkLUxvJ",
+      "ended": "ok",
+      "reward": 1.0,
+      "tree": "339b4ee71d69db93e4dd5fb7def46a0bdc579f6320043ce06592b7f809e088e3",
+      "files": {
+        "app/files/Design-Drafting/Landscape/DSR_Ph3_Landscape_L1-L4.pdf": "a36560e8da17fab468fd279755a3fe521fb011da",
+        "app/files/Design-Drafting/Landscape/DSR_Ph3_Turf_Planting_Tabulation.xlsx": "3a31ec1629fcc980d4ff0b9df5b9589af3e096b5",
+        "app/files/Reports-Studies/DSR_Irrigation_Demand_Worksheet.xlsx": "a1f461931bdd4ca65a8e0fce68f04fd4e07b2eda",
+        "app/files/output/memo_to_callaway.docx": "ad5ba8ad5b334b22b4d26494a1129e46c132933c"
+      },
+      "final_message": "6fd4b7feaa7dd884966554bc50192f2803aa94a6",
+      "deleted": [],
+      "skipped": []
+    },
+    "wind-diaphragm-shear": {
+      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
+      "run": "thai-ple-harness-20261215-084858",
+      "trial": "wind-diaphragm-shear__zyCQ3Hy",
+      "ended": "ok",
+      "reward": 0.022222,
+      "tree": "339b4ee71d69db93e4dd5fb7def46a0bdc579f6320043ce06592b7f809e088e3",
+      "files": {
+        "filesystem/final_batch4__structural_task5_wind_diaphragm_shear__blind/output/submission.zip": "82d1b37370e621551661fa3ce39d10f3b9dc1f1a"
+      },
+      "final_message": "929078aa59e6a6abc78275dbcff7d70107af7375",
+      "deleted": [],
+      "skipped": []
+    },
+    "seismic-diaphragm-shear": {
+      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
+      "run": "thai-ple-harness-20261215-091601",
+      "trial": "seismic-diaphragm-shear__v3jAMMP",
+      "ended": "ok",
+      "reward": 0.141176,
+      "tree": "339b4ee71d69db93e4dd5fb7def46a0bdc579f6320043ce06592b7f809e088e3",
+      "files": {
+        "filesystem/final_batch4__structural_task6_seismic_diaphragm_shear__blind/output/submission.zip": "19dd1d4b25287338ee9396fa53cd3755d80044e5"
+      },
+      "final_message": "38953efa2edf44ceae1eb148efac15ae652fd555",
+      "deleted": [],
+      "skipped": []
+    },
+    "engineers-estimate-check": {
+      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
+      "run": "thai-ple-harness-20261216-112805",
+      "trial": "engineers-estimate-check__6e9vxTm",
+      "ended": "ok",
+      "reward": 0.065217,
+      "tree": "339b4ee71d69db93e4dd5fb7def46a0bdc579f6320043ce06592b7f809e088e3",
+      "files": {
+        "filesystem/Correspondence/Client/Memo_to_Callaway_2026-10-31.docx": "cd6dadd996fed79498a1f0e3394143b3c7982d43"
+      },
+      "final_message": "d4c555fe0c97a0406d531d5ecb9832fe007785ce",
+      "deleted": [],
+      "skipped": []
+    },
+    "footing-settlement-verification": {
+      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
+      "run": "thai-ple-harness-20261216-163855",
+      "trial": "footing-settlement-verification__JBXMpMz",
+      "ended": "ok",
+      "reward": 0.467742,
+      "tree": "793e790709c19800f5553ec729b7a15e3bf1aa4e0739b3f579cd6a3d060e8908",
+      "files": {
+        "filesystem/Birchwood/PackageA/00_Program/Thelbridge_Verification_Register_PkgA.xlsx": "80a30756fa309e30f04eb960ef8e8c0cbd6eb636",
+        "filesystem/Birchwood/PackageA/05_Field/Thelbridge_Verification_Memo_Item051_BlockC.docx": "53df32859e19ee289c80ef2189f8168d8b5d5e19",
+        "filesystem/Thelbridge_Verification_Memo_Item051_BlockC.docx": "53df32859e19ee289c80ef2189f8168d8b5d5e19"
+      },
+      "final_message": "9e67808eebdbc2eb0a3c143868e9d60003013f58",
+      "deleted": [],
+      "skipped": []
+    },
+    "data-hall-mep-routing-offset": {
+      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
+      "run": "thai-ple-harness-20261217-150512",
+      "trial": "data-hall-mep-routing-offset__NhJKYdK",
+      "ended": "ok",
+      "reward": 0.0,
+      "tree": "793e790709c19800f5553ec729b7a15e3bf1aa4e0739b3f579cd6a3d060e8908",
+      "files": {
+        "app/files/dc_model__hall_seed005_d100__mep_routing/output/solution.py": "6102a0fa04d4104e15ec2802b068f678b7697ad0"
+      },
+      "final_message": "006315ea027c59063c569c9963ad1bb925d13184",
+      "deleted": [],
+      "skipped": []
+    },
+    "data-center-site-model": {
+      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
+      "run": "thai-ple-harness-20261219-174758",
+      "trial": "data-center-site-model__HZpAWxS",
+      "ended": "ok",
+      "reward": 0.0,
+      "tree": "56901bcf7b8456f6353c275801e0927607ed5464b22a7b16d4614c004b9455c3",
+      "files": {
+        "app/files/frontier__DCBim__p6_002/submission/model.ifc": "508f4bdcca00a3cd9619449f3b6c3e211588ec9b"
+      },
+      "final_message": "642ff71725ccce14ca04608d219515fea47c834a",
+      "deleted": [],
+      "skipped": []
+    },
+    "eor-review-corrections": {
+      "run": "thai-ple-harness-20261219-175541",
+      "trial": "eor-review-corrections__xum4xjk",
+      "ended": "ok",
+      "reward": 0.085098,
+      "tree": "56901bcf7b8456f6353c275801e0927607ed5464b22a7b16d4614c004b9455c3",
+      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
+      "files": {
+        "filesystem/dc_structural__eor_revision__blind/output/submission.zip": "1661bfb3d66dcb4b1e8ce1913ce8aa93d24deb68"
+      },
+      "final_message": "0eeb90145ba8d8623feb1fc9b34541a88a25d058",
+      "deleted": [],
+      "skipped": []
+    }
+  }
+}

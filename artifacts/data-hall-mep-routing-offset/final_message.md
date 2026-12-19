@@ -1,0 +1,6 @@
+I have successfully completed the task, updated the checklist evidence, and verified all deliverables.
+
+### Summary of Deliverables & Key Results:
+1. **`output/solution.py`**: A fully self-contained Python script using `ifcopenshell==0.8.4` and `numpy`. It rebuilds the room fit-out (94 cabinets, 25 columns on the 7200 mm grid with 150 mm offset, 4 CRAHs, 2 PDUs, 104 sprinkler heads, containment, and supports) and routes the three overhead services (telecom cable tray, power busway, and chilled-water pipe) clash-free through the plenum in `< 2 seconds`.
+2. **`output/model.ifc`**: A valid IFC4 BIM model featuring millimetre project units, placement-matrix translations in metres, 2D profile extrusions only, the prescribed spatial structure (`IfcProject` → `IfcSite` → `IfcBuilding` → `IfcBuildingStorey`), correct element classes (`IfcFurniture`, `IfcColumn`, `IfcFlowTerminal`, `IfcFlowController`, `IfcCableCarrierSegment`, `IfcPipeSegment`, `IfcElementAssembly`), and attached `Pset_DCM_*` property sets.
+3. **`output/reconciliation.json`**: A side file recording all extracted drawing notes, their application, and diagnostic metrics (achieved clearances, length splits, and elevation bands).

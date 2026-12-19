@@ -1,0 +1,32 @@
+I have completed the review and validation analysis for Project CFDME-2025-041 (Ocotillo WUI Wildfire, Phase 1) and generated the required deliverables under `output/` and the project workspace. 
+
+### Summary of Deliverables & Key Results
+
+1. **Phase 1 Report (Revision B)**
+   - **Path:** `output/CFDME-2025-041_Phase1_report_revB.docx` (also in `Projects/CFDME-2025-041_Ocotillo_WUI/Reports/CFDME-2025-041_Phase1_report_revB.docx`)
+   - **Key Results:** Sections 1 through 9 are fully completed. Section 6 documents verification (Fine grid $dx = 0.5\text{ m}$, $D^* = 3.76\text{ m}$, $D^*/dx = 7.5$, Pope resolved-TKE = $84\%$). Section 7 incorporates the full Validation Memo. Section 8 details conclusions. Section 9 provides reviewing engineer and stamp block information. All numbers carry their respective units.
+
+2. **Section 7 Validation Memo (Standalone Deliverable)**
+   - **Path:** `output/CFDME-2025-041_Section7_Validation_Memo.docx` (also in `Projects/CFDME-2025-041_Ocotillo_WUI/Reports/CFDME-2025-041_Section7_Validation_Memo.docx`)
+   - **Key Results:**
+     - **Assembly Comparison:** Companion simulation run uses geometry revision `OAS-WUI-01_revC.FCStd`, which matches the certified test assembly in Red Butte test report RBFMT-25-0918 (§2) and Ironwood certification memo IWFPE-CERT-25-0374 (§1.2) exactly (two $50\text{ mm}$ siliceous concrete leaves, $205\text{ mm}$ open-air cavity, $305\text{ mm}$ overall thickness, and $3.8\text{ mm}$ 9-gauge truss ties at $600\text{ mm}$ o.c.). Note: revD adds a $610\text{ mm}$ parapet, placing it outside certified scope.
+     - **Governing Criterion & Times:** Single-point thermal-transmission criterion ($181\text{ °C}$ rise above initial ambient of $21.0\text{ °C}$) governs at $118\text{ min}$ in test ($D$) and $131\text{ min}$ in companion run ($S$). Average unexposed-face rise ($139\text{ °C}$) reached at $163\text{ min}$ in test and $178\text{ min}$ in run.
+     - **Prediction Standing & Experimental Value:** Simulation prediction $S = 131\text{ min}$ stands numerically, but validation shows model error. Experimental value adopted is $D = 118\text{ min}$ from Red Butte report RBFMT-25-0918.
+     - **Disposition on Bianca's Figure:** Bianca Rennert's proposed revised figure of $129\text{ min}$ is **inadmissible** as $D$ per Firm Validation Procedure rev 2 (§6), which requires a reissued test report from the testing lab of record and a calibration certificate.
+     - **Validation Form & Error:** $E = S - D = 131\text{ min} - 118\text{ min} = +13\text{ min}$ (positive sign denotes over-prediction of endurance).
+     - **Validation Uncertainty & Acceptance Evaluation:** Validation uncertainty $u_{val} = \pm 9\text{ min}$ ($\sqrt{4^2 + 6^2 + 5^2} = \pm 8.77\text{ min}$, reported as $\pm 9\text{ min}$). Primary acceptance criterion ($|E| \le 10\% \text{ of } D = 11.8\text{ min}$) is **not met** ($|13\text{ min}| > 11.8\text{ min}$). Secondary check ($|E| = 13\text{ min} > u_{val} = 9\text{ min}$) classifies the discrepancy as a **model error (actionable finding)**. Unqualified validation claim is banned.
+     - **Largest Clearing Prediction:** $S_{\max} = 129.8\text{ min}$ ($118\text{ min} + 11.8\text{ min}$).
+     - **Diagnostic Comparisons:** (1) Time separation between average rise and single-point governance is $45\text{ min}$ in test ($163\text{ min} - 118\text{ min}$) vs $47\text{ min}$ in run ($178\text{ min} - 131\text{ min}$), a difference of $+2\text{ min}$. (2) Governing point temperature above nine-point mean at governance is $85\text{ °C}$ ($85\text{ K}$) in test ($181\text{ °C}$ vs $96\text{ °C}$ mean rise) vs $91.2\text{ °C}$ ($91.2\text{ K}$) in run ($181.1\text{ °C}$ vs $89.9\text{ °C}$ mean rise). These indicate the model correctly captures failure progression and thermal bridging, but exhibits a systematic thermal resistance over-estimation.
+     - **Rework Location & Status:** Rework belongs in material property calibration (temperature-dependent thermal conductivity and specific heat of printed concrete and steel ties); status: no rework started yet (no new runs/tests available on file server as of 10/10/2025).
+     - **Phase 1 Implications & Wildfire Claim:** Unqualified validation claim banned, but SOW §3.1 wildfire and SOW §3.2 wind-load cases are disjoint boundary value problems. This exercise establishes ASTM E119 thermal response and rating conformance, but **does not** establish WUI wildfire survival (different physical exposure per Ironwood memo §5.2). Gap closed by WUI field burn test or radiant panel testing, reported per Firm Validation Procedure rev 2.
+     - **Bianca's Figure Impact & Entitlement:** Zero impact on certified 1-hour ($60\text{ min}$) rating. Only Ironwood Fire Protection Engineering (Marla Kettering, PE) is entitled to certify or restate ratings.
+     - **Stamp Language:** "CFD thermal analysis only. Fire-resistance rating certified separately by others."
+     - **Checklist Disposition:** Section 7 memo closes Peer Review Checklist Item 6. Items 2, 3, 4, 5, 7, and 9 are closed by report sections. Item 10 remains open pending formal reviewer sign-off by Marguerite Falk, PE.
+
+3. **Peer Review Checklist**
+   - **Path:** `Firm/QA/Reviews/CFDME-2025-041_peer_review_checklist.docx`
+   - **Key Results:** Items 1 through 9 marked closed (`[X]`), with Item 10 remaining open (`[ ]`) pending final reviewer sign-off by Marguerite Falk, PE.
+
+---### Short Paragraph for Bianca Today
+
+Bianca — Regarding your request to use a "validated" simulation claim in today's launch materials based on the revised $129\text{ min}$ burn figure: Per firm validation procedure and third-party certification rules, the Red Butte test report of record (RBFMT-25-0918) establishes $D = 118\text{ min}$. Client-amended burn figures are inadmissible as $D$ without a reissued laboratory test report and calibration certificate, and ratings can only be reissued by Ironwood. Using the certified $D = 118\text{ min}$ against our companion simulation $S = 131\text{ min}$ yields an error of $+13\text{ min}$, which exceeds our $10\%$ acceptance criterion ($11.8\text{ min}$) and uncertainty band ($\pm 9\text{ min}$). Therefore, our validation memo reports a model error (actionable finding) rather than an unqualified validation. We cannot support an unqualified "validated" claim for the 2-hour figure in launch materials today, but our Phase 1 report details the exact thermal response and verification standing per procedure.

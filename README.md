@@ -1,47 +1,58 @@
-# minimal: a short tool-calling loop on Gemini 3.8 Flash
+# thai-ple-harness
 
-The smallest complete harness in this repository (under 250 lines of code in
-`serve.py`, built on `taskbridge.py`) and the easiest starting point for a
-custom agent. It calls the Google-sponsored `google-cloud/gemini-3.8-flash`
-model, so it needs no API key.
+A tool-calling agent harness for Physical-Engineering's Last Exam (PLE), built on
+the `minimal` sample from the official starter kit (Apache-2.0). One model works
+through a task in a container; the harness adds a requirement checklist that it
+verifies against the delivered files.
 
 ## How it works
 
-`solve(session)` in `serve.py` implements the entire agent loop:
+1. **Analyst pass.** A separate conversation reads the task and writes
+   `/tmp/harness/checklist.md`: one line per requirement.
+2. **Worker loop.** The model works with three tools (`bash`, `read_file`,
+   `write_file`) and sees the open checklist lines every turn.
+3. **Finish gate.** The model cannot finish while a line is open. A tick must cite
+   `evidence: <file> :: <exact text>`. The harness opens the cited file, at the
+   exact path the task names, and rejects the tick if the text is absent.
+4. **Guards.** A context budget trims old tool results, transient API errors are
+   retried, model calls are capped (`MAX_STEPS`), and `python -c "..."` scripts
+   whose `$` bash would expand are refused.
 
-1. Sends a concise system prompt, the task instruction, and three tools (`bash`, `read_file`, and `write_file`).
-2. Executes each tool call inside the task container via `session.exec`,
-   `session.read_file`, or `session.write_file`, and returns the output to the
-   model along with the remaining task time in minutes.
-3. When the model responds without calling a tool, that response becomes
-   `final_message`. If a response is empty or truncated at the token limit, the
-   loop nudges the model to continue (up to `MAX_NUDGES = 3` times) and
-   concatenates truncated replies.
-4. Four minutes before the task deadline (`WRAP_UP_SEC`), any in-flight model call is cancelled and the model is asked for its final summary with `tool_choice="none"`.
-5. Transient API failures (`429`, `5xx`, or dropped connections) are logged and retried with backoff (`RETRY_WAITS`, 5 seconds to 2 minutes, stopping before the wrap-up deadline) without polluting the conversation history. If the endpoint returns a `400` context-length error, the older half of long tool outputs is trimmed to the first 1,000 characters (`CUT_KEEP`) and the call is retried.
-
-Every non-empty text response updates `session.final_message` so `taskbridge`
-still sends the latest summary if the task is cancelled. Token usage is reported
-after each call via `session.usage`. Assistant messages are appended via
-`model_dump()` so provider-specific fields (like Gemini's thought signatures)
-are preserved across turns.
+The gate checks that text is present, not that it is correct. See the writeup for
+what that does and does not catch.
 
 | File | Purpose |
 |---|---|
-| `serve.py` | Agent loop and tool definitions |
-| `taskbridge.py` | Serve protocol implementation (shared across Python samples) |
-| `requirements.txt` | Pinned `openai` and `websockets` dependencies |
-| `submission.yaml` | Model declaration, build command, and server startup command |
+| `serve.py` | Agent loop, analyst pass, tools, finish gate |
+| `harness.py` | Named entry point that runs `serve.py` unchanged |
+| `designsearch.py` | Cheapest-feasible search helper copied into the task container |
+| `taskbridge.py` | Evaluator protocol (from the starter kit) |
+| `tests/` | Unit tests |
+| `artifacts/` | Dev-set output exported by `eval/run.py` |
 
-## Customizing
+## How the dev artifacts were made
 
-Because the OpenAI SDK reads `OPENAI_BASE_URL` and `OPENAI_API_KEY` (which the evaluator sets for every model), you can switch to any model in [`docs/models.md`](../../docs/models.md) just by changing `model_api` in `submission.yaml`.
+Read this before comparing scores.
 
-- For models with smaller context windows, set a lower `MAX_OUTPUT_TOKENS` (default `32000`) under `env:` in `submission.yaml`.
-- To try it locally without a Google Cloud project for `kit/model_proxy`, set
-  `model_api: gemini/gemini-3.8-flash` and put `GEMINI_API_KEY` in your
-  environment or `--env-file`. That entry runs locally only; submit it with a
-  `google-cloud/<id>` model.
-- Always generate your `artifacts/` with the same `model_api` you submit.
+- `submission.yaml` declares `google-cloud/gemini-3.8-flash`. The committed
+  `artifacts/` were made with **`gemini-3.5-flash-lite`** through a free personal
+  AI Studio key, because the author had no budget for Google Cloud billing. They
+  are not evidence of how the declared model performs.
+- The local judge was also `gemini-3.5-flash-lite`.
+- Only part of the 29 dev tasks was run. Missing tasks count as 0.
+- The artifacts come from several commits of this harness. `artifacts/manifest.json`
+  records the harness digest of each run and has not been edited.
 
-To keep the code minimal, this starter omits task MCP tools (so `kit check` prints a warning at the `mcp` stage), streaming, and compaction into notes (it only cuts old tool results once the context is full). See [`custom-openai`](../custom-openai/) for a full harness with those features, or [`plan-verify`](../plan-verify/) for a multi-role planner/worker/verifier loop built on `minimal`.
+## Run
+
+```bash
+uv run python -m kit check ../ple-submission
+uv run python -m kit artifacts ../ple-submission
+```
+
+To run locally with a personal key, set `model_api: gemini/<model>` in
+`submission.yaml` and provide `GEMINI_API_KEY`.
+
+## License
+
+Apache-2.0. See `LICENSE`.
